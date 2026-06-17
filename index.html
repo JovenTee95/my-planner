@@ -1327,6 +1327,7 @@ async function signOut() {
 // APP STARTUP AFTER AUTH
 // ================================================================
 async function startApp(user) {
+  if (state.user?.id === user.id) return; // prevent double-call from INITIAL_SESSION + getSession
   state.user = user;
 
   // Update sidebar user display
@@ -1339,14 +1340,13 @@ async function startApp(user) {
   const loadingEl = document.getElementById('loading-overlay');
   loadingEl.classList.add('visible');
 
-  // Migrate any existing localStorage tasks first
-  await migrateLocalStorage();
-
-  // Load tasks from Supabase
-  await loadTasks();
-
-  loadingEl.classList.remove('visible');
-  hideAuthScreen();
+  try {
+    await migrateLocalStorage();
+    await loadTasks();
+  } finally {
+    loadingEl.classList.remove('visible');
+    hideAuthScreen();
+  }
 
   // Apply settings
   loadSettings();
@@ -2168,9 +2168,9 @@ document.querySelectorAll('.nav-item[data-nav]').forEach(btn =>
 // INITIALISATION
 // ================================================================
 sb.auth.onAuthStateChange(async (event, session) => {
-  if (event === 'SIGNED_IN' && session?.user) {
+  if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user) {
     await startApp(session.user);
-  } else if (event === 'SIGNED_OUT') {
+  } else if ((event === 'SIGNED_OUT') || (event === 'INITIAL_SESSION' && !session?.user)) {
     state.user = null; state.tasks = [];
     showAuthScreen('login');
   }
