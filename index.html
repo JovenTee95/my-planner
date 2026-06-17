@@ -593,6 +593,53 @@
     .cat-prog-fill { height: 100%; border-radius: 2px; }
     .cat-stats { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); }
 
+    /* Board card hover actions */
+    .tc-actions {
+      display: flex; gap: 2px; margin-top: 6px;
+      opacity: 0; transition: opacity var(--t);
+    }
+    .task-card:hover .tc-actions { opacity: 1; }
+    .task-card .tc-body { cursor: pointer; }
+
+    /* Pinned categories on dashboard */
+    .pinned-cats-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+    .pinned-cat-card {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--bg-4); border-radius: var(--r);
+      padding: 10px 14px; cursor: pointer;
+      transition: all var(--t); flex: 1; min-width: 160px;
+      border-left: 3px solid;
+    }
+    .pinned-cat-card:hover { background: rgba(99,102,241,0.1); transform: translateY(-1px); }
+    .pcc-icon { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
+    .pcc-info { flex: 1; min-width: 0; }
+    .pcc-name  { font-size: 13px; font-weight: 600; color: var(--text-1); }
+    .pcc-count { font-size: 11px; color: var(--text-2); margin-top: 1px; }
+    .pcc-pct   { font-size: 14px; font-weight: 700; color: var(--text-2); flex-shrink: 0; }
+
+    /* Pin button on category cards */
+    .cat-card  { position: relative; }
+    .pin-cat-btn {
+      position: absolute; top: 10px; right: 10px;
+      background: none; border: none; cursor: pointer;
+      font-size: 13px; opacity: 0; transition: opacity var(--t);
+      padding: 3px 6px; border-radius: 4px;
+      color: var(--text-2); line-height: 1;
+    }
+    .cat-card:hover .pin-cat-btn { opacity: 1; }
+    .pin-cat-btn.pinned { opacity: 1; color: var(--warning); }
+    .pin-cat-btn:hover  { background: var(--bg-4); }
+
+    /* Rename mini-modal */
+    .rename-modal {
+      background: var(--bg-2); border: 1px solid var(--border);
+      border-radius: var(--r-lg); padding: 20px 22px;
+      width: 380px; max-width: 95vw;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    .rename-modal h3 { font-size: 14px; font-weight: 700; color: var(--text-1); margin-bottom: 12px; }
+    .rename-actions  { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
     /* ============================================================
        SETTINGS VIEW
     ============================================================ */
@@ -1144,8 +1191,9 @@ let state = {
   modal:  { open: false, editId: null },
   cal:    { year: new Date().getFullYear(), month: new Date().getMonth() },
   calSelected: null,
-  settings: { appName: 'My Planner', defaultView: 'dashboard' },
+  settings: { appName: 'My Planner', defaultView: 'dashboard', pinnedCategories: [] },
   user: null,
+  renameId: null,
 };
 
 // ================================================================
@@ -1532,7 +1580,31 @@ function renderDashboard() {
   const upcoming = active.filter(t=>t.dueDate).sort((a,b)=>a.dueDate.localeCompare(b.dueDate)).slice(0,6);
   const recent   = [...all].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,6);
 
-  document.getElementById('view-content').innerHTML = `
+  const pinned = (state.settings.pinnedCategories||[]);
+  const pinnedHtml = pinned.length > 0 ? `
+    <div class="section-header" style="margin-bottom:8px">
+      <span class="section-title">📌 Pinned Categories</span>
+      <button class="btn btn-ghost btn-sm" onclick="navigate('categories')" style="font-size:11px">Manage</button>
+    </div>
+    <div class="pinned-cats-row" style="margin-bottom:20px">
+      ${pinned.map(cid=>{
+        const cat = CATEGORIES.find(c=>c.id===cid);
+        if(!cat) return '';
+        const ct   = state.tasks.filter(t=>t.category===cid);
+        const done = ct.filter(t=>t.status==='completed').length;
+        const pct  = ct.length>0?Math.round(done/ct.length*100):0;
+        return `<div class="pinned-cat-card" style="border-left-color:${cat.color}" onclick="filterByCategory('${cat.id}')">
+          <div class="pcc-icon" style="background:${cat.color}22">${cat.icon}</div>
+          <div class="pcc-info">
+            <div class="pcc-name">${cat.name}</div>
+            <div class="pcc-count">${ct.length-done} active · ${ct.length} total</div>
+          </div>
+          <div class="pcc-pct" style="color:${cat.color}">${pct}%</div>
+        </div>`;
+      }).join('')}
+    </div>` : '';
+
+  document.getElementById('view-content').innerHTML = pinnedHtml + `
     <div class="stat-grid">
       <div class="stat-card" style="border-top-color:var(--accent-l)">
         <div class="stat-icon" style="background:rgba(99,102,241,0.15)">📋</div>
@@ -1642,9 +1714,15 @@ function renderBoard() {
             ${ct.length===0
               ? `<div style="text-align:center;padding:16px 8px;color:var(--text-3);font-size:12px">No tasks here</div>`
               : ct.map(t=>`
-                <div class="task-card ${t.status==='completed'?'completed-card':''}" style="border-left-color:${priColor(t.priority)}" onclick="openModal('${t.id}')">
-                  <div class="tc-title ${t.status==='completed'?'done':''}">${esc(t.title)}</div>
-                  <div class="tc-footer"><div class="tc-tags">${priBadge(t.priority)}${catChip(t.category)}</div>${dueLabelHtml(t)}</div>
+                <div class="task-card ${t.status==='completed'?'completed-card':''}" style="border-left-color:${priColor(t.priority)}">
+                  <div class="tc-body" onclick="openModal('${t.id}')">
+                    <div class="tc-title ${t.status==='completed'?'done':''}">${esc(t.title)}</div>
+                    <div class="tc-footer"><div class="tc-tags">${priBadge(t.priority)}${catChip(t.category)}</div>${dueLabelHtml(t)}</div>
+                  </div>
+                  <div class="tc-actions">
+                    <button class="btn btn-ghost btn-sm" title="Rename" onclick="event.stopPropagation();quickRename('${t.id}')">✏️ Rename</button>
+                    <button class="btn btn-ghost btn-sm" title="Delete" style="color:var(--danger)" onclick="event.stopPropagation();confirmDelete('${t.id}')">🗑️ Delete</button>
+                  </div>
                 </div>`).join('')}
           </div>
         </div>`;
@@ -1815,7 +1893,9 @@ function renderCategories() {
         const total  = ct.length, done = ct.filter(t=>t.status==='completed').length;
         const pct    = total>0?Math.round(done/total*100):0;
         const ovN    = ct.filter(t=>isOverdue(t)).length;
+        const isPinned = (state.settings.pinnedCategories||[]).includes(cat.id);
         return `<div class="cat-card" style="border-top-color:${cat.color}" onclick="filterByCategory('${cat.id}')">
+          <button class="pin-cat-btn ${isPinned?'pinned':''}" title="${isPinned?'Unpin':'Pin to dashboard'}" onclick="event.stopPropagation();togglePinCategory('${cat.id}')">${isPinned?'📌':'📍'}</button>
           <div class="cat-top">
             <div class="cat-icon-wrap" style="background:${cat.color}22"><span>${cat.icon}</span></div>
             <div><div class="cat-name">${cat.name}</div><div class="cat-count">${total} task${total!==1?'s':''}</div></div>
@@ -1996,6 +2076,40 @@ async function confirmDelete(id) {
   }
 }
 
+// ---- Quick Rename ----
+function quickRename(id) {
+  state.renameId = id;
+  const task = state.tasks.find(t => t.id === id);
+  if (!task) return;
+  document.getElementById('rename-input').value = task.title;
+  document.getElementById('rename-overlay').classList.remove('hidden');
+  setTimeout(() => { const i = document.getElementById('rename-input'); i.focus(); i.select(); }, 60);
+}
+function closeRename() {
+  document.getElementById('rename-overlay').classList.add('hidden');
+  state.renameId = null;
+}
+async function submitRename() {
+  const title = document.getElementById('rename-input').value.trim();
+  if (!title || !state.renameId) return;
+  const id = state.renameId;
+  closeRename();
+  await updateTask(id, { title });
+  toast('Task renamed', 'success');
+}
+
+// ---- Pin Categories ----
+function togglePinCategory(catId) {
+  const pins = state.settings.pinnedCategories || [];
+  const idx = pins.indexOf(catId);
+  if (idx > -1) { pins.splice(idx, 1); }
+  else { pins.push(catId); }
+  state.settings.pinnedCategories = pins;
+  saveSettings();
+  render();
+  toast(idx > -1 ? 'Category unpinned' : 'Category pinned to dashboard', 'success');
+}
+
 // ================================================================
 // TOAST NOTIFICATIONS
 // ================================================================
@@ -2073,5 +2187,18 @@ async function init() {
 
 init();
 </script>
+
+<!-- Rename mini-modal -->
+<div class="modal-overlay hidden" id="rename-overlay" onclick="if(event.target===this)closeRename()">
+  <div class="rename-modal">
+    <h3>✏️ Rename Task</h3>
+    <input id="rename-input" class="fi" type="text" placeholder="Task title"
+      onkeydown="if(event.key==='Enter')submitRename();if(event.key==='Escape')closeRename()">
+    <div class="rename-actions">
+      <button class="btn btn-ghost btn-sm" onclick="closeRename()">Cancel</button>
+      <button class="btn btn-primary btn-sm" onclick="submitRename()">Rename</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
