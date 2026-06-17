@@ -1340,9 +1340,15 @@ async function startApp(user) {
   const loadingEl = document.getElementById('loading-overlay');
   loadingEl.classList.add('visible');
 
+  // withTimeout: if a promise hangs forever, reject after ms so finally still runs
+  const withTimeout = (p, ms) => Promise.race([p,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+
   try {
-    await migrateLocalStorage();
-    await loadTasks();
+    await withTimeout(migrateLocalStorage(), 6000);
+    await withTimeout(loadTasks(), 8000);
+  } catch(e) {
+    console.warn('startApp load error (continuing anyway):', e.message);
   } finally {
     loadingEl.classList.remove('visible');
     hideAuthScreen();
