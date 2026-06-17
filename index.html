@@ -2186,6 +2186,16 @@ async function init() {
 }
 
 init();
+
+// Safety watchdog: if loading overlay is still showing after 10s, force-hide it
+setTimeout(() => {
+  const lo = document.getElementById('loading-overlay');
+  if (lo && lo.classList.contains('visible')) {
+    lo.classList.remove('visible');
+    if (state.user) { hideAuthScreen(); render(); }
+    else { showAuthScreen('login'); }
+  }
+}, 10000);
 </script>
 
 <!-- Rename mini-modal -->
